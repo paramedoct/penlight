@@ -40,7 +40,7 @@ run_cleanup() {
 
 # shellcheck source=utils/source
 source "$ROOT_DIR/utils/source"
-source_modules "$ROOT_DIR" domain audit dns cname ns mx dnssec rdap
+source_modules "$ROOT_DIR" domain audit dns cname ns mx dnssec rdap psl
 
 run_audit() {
   local label workspace name floor
@@ -57,7 +57,7 @@ run_audit() {
 }
 
 main() {
-  local name floor cache='' now label output index=0
+  local name floor='' cache='' data_dir='' rules now label output index=0
   local result_pattern=$'^(PASS|WARN|FAIL|UNKNOWN|N/A)\t.+$'
   local -a labels pids
   if [[ $# -eq 1 && $1 == --help ]]; then usage; return 0; fi
@@ -68,9 +68,12 @@ main() {
     usage >&2
     return 2
   fi
-  floor=$(domain_registrable "$name" "$ROOT_DIR/data/public-suffix-icann.dat") || floor=''
   if [[ -n ${XDG_CACHE_HOME:-} ]]; then cache=$XDG_CACHE_HOME/penlight
   elif [[ -n ${HOME:-} ]]; then cache=$HOME/.cache/penlight
+  fi
+  if [[ -n ${PENLIGHT_HOME:-} ]]; then data_dir=$PENLIGHT_HOME/data
+  elif [[ -n ${XDG_CONFIG_HOME:-} ]]; then data_dir=$XDG_CONFIG_HOME/penlight/data
+  elif [[ -n ${HOME:-} ]]; then data_dir=$HOME/.config/penlight/data
   fi
   now=$(date -u +%s)
   umask 077
@@ -78,6 +81,11 @@ main() {
   trap run_cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  if rules=$(psl_get "$RUN_SCRATCH" "$data_dir" "$now"); then
+    floor=$(domain_registrable "$name" "$rules") || floor=''
+  else
+    printf 'Public suffix rules unavailable.\n' >&2
+  fi
   labels=(CNAME NS MX DNSSEC RDAP)
   for label in "${labels[@]}"; do
     (run_audit "$label" "$RUN_SCRATCH" "$name" "$floor" "$cache" "$now") > "$RUN_SCRATCH/$label.result" &
