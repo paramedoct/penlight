@@ -5,9 +5,10 @@ case ${BASH_SOURCE[0]} in
   *) ROOT_DIR=$PWD ;;
 esac
 RUN_SCRATCH=''
+RUN_RULES=''
 
 usage() {
-  printf 'Usage: %s <domain>\n' "${0##*/}"
+  printf 'Usage: %s [<domain>]\n' "${0##*/}"
 }
 
 run_dependencies() {
@@ -42,6 +43,7 @@ run_cleanup() {
 source "$ROOT_DIR/utils/source.sh"
 source_modules \
   utils/domain.sh \
+  utils/domains.sh \
   utils/audit.sh \
   utils/dns.sh \
   utils/cname.sh \
@@ -51,26 +53,21 @@ source_modules \
   utils/rdap.sh \
   utils/psl.sh
 
-run_audit() {
-  local label workspace name floor
-  label=$1 workspace=$2/$1 name=$3 floor=$4
-  mkdir -- "$workspace"
-  if [[ $label != RDAP ]]; then dns_begin "$workspace"; fi
-  case $label in
-    CNAME) cname_check "$workspace" "$name" ;;
-    NS) ns_check "$workspace" "$name" "$floor" ;;
-    MX) mx_check "$workspace" "$name" ;;
-    DNSSEC) dnssec_check "$workspace" "$name" "$floor" ;;
-    RDAP) rdap_check "$workspace" "$floor" "$5" "$6" ;;
-  esac
+run_prepare() {
+  local config_root
+  config_root=$(domains_config_root) || config_root=''
+  umask 077
+  RUN_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/penlight.XXXXXXXX") || return 2
+  trap run_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if ! RUN_RULES=$(psl_get "$RUN_SCRATCH" "${config_root:+$config_root/data}" "$1"); then
+    printf 'Public suffix rules unavailable.\n' >&2
+  fi
 }
 
-main() {
-  local name floor='' cache='' data_dir='' rules now label output index=0
-  local result_pattern=$'^(PASS|WARN|FAIL|UNKNOWN|N/A)\t.+$'
-  local -a labels pids
-  if [[ $# -eq 1 && $1 == --help ]]; then usage; return 0; fi
-  if [[ $# -ne 1 ]]; then usage >&2; return 2; fi
+run_single() {
+  local name floor='' cache='' now
   run_dependencies || return 2
   if ! name=$(domain_normalize "$1"); then
     printf 'Invalid domain name.\n' >&2
@@ -80,37 +77,33 @@ main() {
   if [[ -n ${XDG_CACHE_HOME:-} ]]; then cache=$XDG_CACHE_HOME/penlight
   elif [[ -n ${HOME:-} ]]; then cache=$HOME/.cache/penlight
   fi
-  if [[ -n ${PENLIGHT_HOME:-} ]]; then data_dir=$PENLIGHT_HOME/data
-  elif [[ -n ${XDG_CONFIG_HOME:-} ]]; then data_dir=$XDG_CONFIG_HOME/penlight/data
-  elif [[ -n ${HOME:-} ]]; then data_dir=$HOME/.config/penlight/data
+  now=$(date -u +%s) || return 2
+  run_prepare "$now" || return 2
+  if [[ -n $RUN_RULES ]]; then
+    floor=$(domain_registrable "$name" "$RUN_RULES") || floor=''
   fi
-  now=$(date -u +%s)
-  umask 077
-  RUN_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/penlight.XXXXXXXX")
-  trap run_cleanup EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  if rules=$(psl_get "$RUN_SCRATCH" "$data_dir" "$now"); then
-    floor=$(domain_registrable "$name" "$rules") || floor=''
-  else
-    printf 'Public suffix rules unavailable.\n' >&2
-  fi
-  labels=(CNAME NS MX DNSSEC RDAP)
-  for label in "${labels[@]}"; do
-    (run_audit "$label" "$RUN_SCRATCH" "$name" "$floor" "$cache" "$now") > "$RUN_SCRATCH/$label.result" &
-    pids+=("$!")
-  done
-  for label in "${labels[@]}"; do
-    if wait "${pids[index]}" && output=$(cat "$RUN_SCRATCH/$label.result") &&
-      [[ $output =~ $result_pattern && $output != *$'\n'* ]]; then
-      printf '%s\n' "$output"
-    else
-      printf '%s audit did not produce a valid result.\n' "$label" >&2
-      audit_emit UNKNOWN "$name" 'audit result unavailable'
-    fi
-    index=$((index + 1))
-  done > "$RUN_SCRATCH/summary"
+  audit_collect "$RUN_SCRATCH" "$name" "$floor" "$cache" "$now" CNAME NS MX DNSSEC RDAP > "$RUN_SCRATCH/summary"
   audit_summary "$name" < "$RUN_SCRATCH/summary"
+}
+
+run_batch() {
+  local domains now=''
+  domains=$(domains_list) || return 2
+  if [[ -n $domains ]]; then
+    run_dependencies || return 2
+    now=$(date -u +%s) || return 2
+    run_prepare "$now" || return 2
+  fi
+  audit_batch "$RUN_SCRATCH" "$RUN_RULES" "$now" "$domains"
+}
+
+main() {
+  if [[ $# -eq 1 && $1 == --help ]]; then usage; return 0; fi
+  case $# in
+    0) run_batch ;;
+    1) run_single "$1" ;;
+    *) usage >&2; return 2 ;;
+  esac
 }
 
 main "$@"

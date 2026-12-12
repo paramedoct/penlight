@@ -4,6 +4,42 @@ audit_emit() {
   printf '%s\t%s\n' "$1" "$detail"
 }
 
+audit_execute() {
+  local label=$1 workspace=$2/$1 name=$3 floor=$4
+  mkdir -- "$workspace" || return 2
+  if [[ $label != RDAP ]]; then dns_begin "$workspace"; fi
+  case $label in
+    CNAME) cname_check "$workspace" "$name" ;;
+    NS) ns_check "$workspace" "$name" "$floor" ;;
+    MX) mx_check "$workspace" "$name" ;;
+    DNSSEC) dnssec_check "$workspace" "$name" "$floor" ;;
+    RDAP) rdap_check "$workspace" "$floor" "$5" "$6" ;;
+  esac
+}
+
+audit_collect() {
+  local workspace=$1 name=$2 floor=$3 cache=$4 now=$5 label output index=0
+  local result_pattern=$'^(PASS|WARN|FAIL|UNKNOWN|N/A)\t.+$'
+  local -a pids
+  shift 5
+  for label in "$@"; do
+    (audit_execute "$label" "$workspace" "$name" "$floor" "$cache" "$now") > "$workspace/$label.result" &
+    pids[index]=$!
+    index=$((index + 1))
+  done
+  index=0
+  for label in "$@"; do
+    if wait "${pids[index]}" && output=$(cat "$workspace/$label.result") &&
+      [[ $output =~ $result_pattern && $output != *$'\n'* ]]; then
+      printf '%s\n' "$output"
+    else
+      printf '%s audit did not produce a valid result.\n' "$label" >&2
+      audit_emit UNKNOWN "$name" 'audit result unavailable'
+    fi
+    index=$((index + 1))
+  done
+}
+
 audit_summary() {
   local domain label status detail passed=0 warnings=0 failed=0 unknown=0 skipped=0
   domain=$1
@@ -25,5 +61,41 @@ audit_summary() {
   printf 'Summary: %s passed, %s warning, %s failed, %s unknown, %s not applicable\n' \
     "$passed" "$warnings" "$failed" "$unknown" "$skipped"
   if (( warnings || failed )); then return 1; fi
+  if (( unknown )); then return 3; fi
+}
+
+audit_table_row() {
+  printf '%-*s  %-7s  %-7s  %s\n' "$1" "$2" "$3" "$4" "$5"
+}
+
+audit_batch() {
+  local scratch=$1 rules=$2 now=$3 domains=$4 name workspace floor width=6
+  local cname ns mx status failed=0 unknown=0
+  while IFS= read -r name; do
+    if (( ${#name} > width )); then width=${#name}; fi
+  done <<< "$domains"
+  audit_table_row "$width" Domain CNAME NS MX
+  while IFS= read -r name; do
+    if [[ -z $name ]]; then continue; fi
+    floor=''
+    if [[ -n $rules ]]; then
+      floor=$(domain_registrable "$name" "$rules") || floor=''
+    fi
+    workspace=$(mktemp -d "$scratch/domain.XXXXXXXX") || return 2
+    audit_collect "$workspace" "$name" "$floor" '' "$now" CNAME NS MX > "$workspace/summary"
+    {
+      IFS=$'\t' read -r cname _
+      IFS=$'\t' read -r ns _
+      IFS=$'\t' read -r mx _
+    } < "$workspace/summary"
+    audit_table_row "$width" "$name" "$cname" "$ns" "$mx"
+    for status in "$cname" "$ns" "$mx"; do
+      case $status in
+        WARN|FAIL) failed=1 ;;
+        UNKNOWN) unknown=1 ;;
+      esac
+    done
+  done <<< "$domains"
+  if (( failed )); then return 1; fi
   if (( unknown )); then return 3; fi
 }
