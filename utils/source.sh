@@ -1,9 +1,7 @@
 source_modules() {
-  local root module
-  root=$1
-  shift
+  local module
   for module in "$@"; do
     # shellcheck source=/dev/null
-    source "$root/utils/$module"
+    source "$ROOT_DIR/$module"
   done
 }

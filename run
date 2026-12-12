@@ -38,9 +38,18 @@ run_cleanup() {
   if [[ -n $RUN_SCRATCH ]]; then rm -rf -- "$RUN_SCRATCH"; fi
 }
 
-# shellcheck source=utils/source
-source "$ROOT_DIR/utils/source"
-source_modules "$ROOT_DIR" domain audit dns cname ns mx dnssec rdap psl
+# shellcheck source=utils/source.sh
+source "$ROOT_DIR/utils/source.sh"
+source_modules \
+  utils/domain.sh \
+  utils/audit.sh \
+  utils/dns.sh \
+  utils/cname.sh \
+  utils/ns.sh \
+  utils/mx.sh \
+  utils/dnssec.sh \
+  utils/rdap.sh \
+  utils/psl.sh
 
 run_audit() {
   local label workspace name floor
