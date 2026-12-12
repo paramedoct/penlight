@@ -6,6 +6,7 @@
 // VERSION: 2026-12-11_12-59-20_UTC
 // COMMIT: c8a571a2926a4f3c2d414b901c65e97a4fa4ad15
 // ICANN rules only. Rule labels converted to IDNA ASCII with idn2.
+// License text: ../3rdparty/public-suffix-list/copyright
 
 ac
 com.ac
