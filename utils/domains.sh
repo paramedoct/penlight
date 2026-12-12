@@ -39,7 +39,7 @@ domains_list() {
 }
 
 domains_update() (
-  local operation=$1 name=$2 root file records temporary=''
+  local operation=$1 name=$2 line=$'\n'$2$'\n' root file records temporary=''
   if ! root=$(domains_config_root); then
     printf 'Penlight configuration directory is unavailable.\n' >&2
     return 2
@@ -58,11 +58,11 @@ domains_update() (
   records=$(domains_read "$root") || return 2
   case $operation in
     attach)
-      if grep -Fxq -- "$name" <<< "$records"; then return 0; fi
+      if [[ $'\n'$records$'\n' == *"$line"* ]]; then return 0; fi
       records=${records:+$records$'\n'}$name
       ;;
     detach)
-      if ! grep -Fxq -- "$name" <<< "$records"; then return 0; fi
+      if [[ $'\n'$records$'\n' != *"$line"* ]]; then return 0; fi
       records=$(awk -v name="$name" '$0 != name' <<< "$records") || return 2
       ;;
   esac

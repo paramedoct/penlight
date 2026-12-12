@@ -57,7 +57,7 @@ run_prepare() {
   local config_root
   config_root=$(domains_config_root) || config_root=''
   umask 077
-  RUN_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/penlight.XXXXXXXX") || return 2
+  RUN_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/penlight.XXXXXXXX") || return
   trap run_cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -77,8 +77,8 @@ run_single() {
   if [[ -n ${XDG_CACHE_HOME:-} ]]; then cache=$XDG_CACHE_HOME/penlight
   elif [[ -n ${HOME:-} ]]; then cache=$HOME/.cache/penlight
   fi
-  now=$(date -u +%s) || return 2
-  run_prepare "$now" || return 2
+  now=$(date -u +%s) || return
+  run_prepare "$now" || return
   if [[ -n $RUN_RULES ]]; then
     floor=$(domain_registrable "$name" "$RUN_RULES") || floor=''
   fi
