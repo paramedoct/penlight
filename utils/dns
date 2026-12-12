@@ -8,8 +8,30 @@ dns_error() {
     '{rcode: null, ad: false, ede: [], answer: [], authority: [], error: $error}'
 }
 
+dns_fetch() {
+  local workspace remaining worker guard status=0
+  workspace=$1 remaining=$2
+  LC_ALL=C dig -r @cloudflare-dns.com '+https=/dns-query' +tls-ca \
+    +tls-hostname=cloudflare-dns.com +dnssec +adflag +nocdflag +tries=1 \
+    "+timeout=$remaining" "$3." "$4" >"$workspace/dns-stdout" 2>"$workspace/dns-stderr" &
+  worker=$!
+  (
+    timer=''
+    trap 'if [[ -n $timer ]]; then kill "$timer" 2>/dev/null || :; fi; exit 0' TERM
+    sleep "$remaining" &
+    timer=$!
+    wait "$timer" || exit
+    kill "$worker" 2>/dev/null || :
+  ) &
+  guard=$!
+  wait "$worker" 2>/dev/null || status=$?
+  kill "$guard" 2>/dev/null || :
+  wait "$guard" 2>/dev/null || :
+  return "$status"
+}
+
 dns_query() {
-  local workspace name type deadline count remaining response parsed
+  local workspace name type deadline count remaining parsed
   workspace=$1 name=$2 type=$3
   IFS= read -r deadline < "$workspace/dns-deadline"
   IFS= read -r count < "$workspace/dns-count"
@@ -18,13 +40,11 @@ dns_query() {
   if (( count >= 32 )); then dns_error 'DNS query limit reached'; return; fi
   if (( remaining > 3 )); then remaining=3; fi
   printf '%s\n' "$((count + 1))" > "$workspace/dns-count"
-  if ! response=$(LC_ALL=C dig -r @cloudflare-dns.com "+https=/dns-query" +tls-ca \
-    +tls-hostname=cloudflare-dns.com +dnssec +adflag +nocdflag +tries=1 \
-    "+timeout=$remaining" "$name." "$type" 2>"$workspace/dns-stderr"); then
+  if ! dns_fetch "$workspace" "$remaining" "$name" "$type"; then
     dns_error 'DoH request failed'
     return
   fi
-  if ! parsed=$(printf '%s\n' "$response" | dns_parse "$name." "$type"); then
+  if ! parsed=$(dns_parse "$name." "$type" < "$workspace/dns-stdout"); then
     dns_error 'invalid DNS response'
     return
   fi

@@ -5,9 +5,8 @@ rdap_select() {
       | select(($suffixes | type) == "array" and ($urls | type) == "array")
       | $suffixes[] | strings | ascii_downcase as $suffix
       | select($domain == $suffix or ($domain | endswith("." + $suffix)))
-      | {length: ($suffix | length), url: ([$urls[] | strings | select(test("^https://[^[:space:]?#]+$"))][0])}
-      | select(.url != null) ]
-    | sort_by(.length) | last | .url // empty
+      | {length: ($suffix | length), url: ([$urls[] | strings | select(test("^https://[^[:space:]?#]+$"))][0])} ]
+    | group_by(.length) | last // [] | map(.url | select(. != null)) | first // empty
   ' "$2" 2>/dev/null
 }
 
@@ -24,6 +23,7 @@ rdap_fetch() {
 
 rdap_cache_ttl() {
   local kind value age now expiry
+  local age_pattern='^[0-9]{1,9}$'
   now=$2
   IFS=$'\t' read -r kind age value < <(LC_ALL=C awk '
     /^HTTP\// { control = ""; expires = ""; age = 0 }
@@ -58,7 +58,7 @@ rdap_cache_ttl() {
       printf '%s\n' 0
     fi
   else
-    if [[ ! $age =~ ^[0-9]{1,9}$ ]]; then age=999999999; fi
+    if [[ ! $age =~ $age_pattern ]]; then age=999999999; fi
     printf '%s\n' "$((value > age ? value - age : 0))"
   fi
 }
@@ -106,6 +106,7 @@ rdap_expiration() {
 
 rdap_check() {
   local workspace domain cache now deadline base code object normalized expiry expires_at difference days status
+  local epoch_pattern='^-?[0-9]+([.][0-9]+)?$'
   workspace=$1 domain=$2 cache=$3 now=$4
   deadline=$((SECONDS + 12))
   if [[ -z $domain ]]; then audit_emit UNKNOWN RDAP 'registration domain unavailable'; return; fi
@@ -138,13 +139,21 @@ rdap_check() {
     audit_emit UNKNOWN "$domain" 'response does not identify the requested RDAP domain object'
     return
   fi
+  if ! jq -e '
+    (if has("status") then (.status | type == "array" and all(.[]; type == "string")) else true end)
+    and (if has("events") then (.events | type == "array" and all(.[];
+      type == "object" and (.eventAction | type == "string") and (.eventDate | type == "string"))) else true end)
+  ' "$object" >/dev/null 2>&1; then
+    audit_emit UNKNOWN "$domain" 'invalid RDAP status or event data'
+    return
+  fi
   status=$(jq -r '[.status // [] | arrays | .[] | strings] | join(", ")' "$object")
   status=${status:+status: $status; }
   if ! expiry=$(rdap_expiration "$object") || [[ $expiry == invalid ]]; then
     audit_emit UNKNOWN "$domain" "${status}invalid RDAP expiration event"
   elif [[ $expiry == undisclosed ]]; then
     audit_emit PASS "$domain" "${status}registration found; expiration undisclosed"
-  elif [[ $expiry =~ ^-?[0-9]+([.][0-9]+)?$ ]]; then
+  elif [[ $expiry =~ $epoch_pattern ]]; then
     IFS=$'\t' read -r expires_at difference days < <(jq -nr --argjson expiry "$expiry" --argjson now "$now" '
       ($expiry | floor | todateiso8601) as $time
       | [$time, (if $expiry <= $now then "expired" elif $expiry - $now <= 2592000 then "soon" else "later" end),

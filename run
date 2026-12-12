@@ -11,13 +11,19 @@ usage() {
 }
 
 run_dependencies() {
-  local command_name options
+  local command_name options version
+  local version_pattern='^jq-([0-9]+)[.]([0-9]+)'
   for command_name in dig curl jq idn2; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
       printf 'Required command missing: %s\n' "$command_name" >&2
       return 2
     fi
   done
+  if ! version=$(jq --version 2>/dev/null) || [[ ! $version =~ $version_pattern ]] ||
+    (( BASH_REMATCH[1] < 1 || (BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 6) )); then
+    printf 'jq 1.6 or newer is required.\n' >&2
+    return 2
+  fi
   options=$(LC_ALL=C dig -h 2>&1) || :
   options=${options//\[no\]/}
   if [[ $options != *+https* || $options != *+tls-ca* || $options != *+tls-hostname* ]]; then
@@ -52,6 +58,7 @@ run_audit() {
 
 main() {
   local name floor cache='' now label output index=0
+  local result_pattern=$'^(PASS|WARN|FAIL|UNKNOWN|N/A)\t.+$'
   local -a labels pids
   if [[ $# -eq 1 && $1 == --help ]]; then usage; return 0; fi
   if [[ $# -ne 1 ]]; then usage >&2; return 2; fi
@@ -78,7 +85,7 @@ main() {
   done
   for label in "${labels[@]}"; do
     if wait "${pids[index]}" && output=$(cat "$RUN_SCRATCH/$label.result") &&
-      [[ $output =~ ^(PASS|WARN|FAIL|UNKNOWN|N/A)$'\t'.+$ && $output != *$'\n'* ]]; then
+      [[ $output =~ $result_pattern && $output != *$'\n'* ]]; then
       printf '%s\n' "$output"
     else
       printf '%s audit did not produce a valid result.\n' "$label" >&2
