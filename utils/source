@@ -1,0 +1,9 @@
+source_modules() {
+  local root module
+  root=$1
+  shift
+  for module in "$@"; do
+    # shellcheck source=/dev/null
+    source "$root/utils/$module"
+  done
+}

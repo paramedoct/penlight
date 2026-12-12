@@ -27,7 +27,7 @@ cname_resolve() {
     ' <<< "$response")
     if [[ -z $target ]]; then
       state=direct
-      if (( hops > 0 )); then state=alias; fi
+      if (( hops > 0 )); then state='alias'; fi
       cname_result "$state" "$name" 'end of CNAME chain' "${chain[@]}"
       return
     fi

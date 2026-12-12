@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+case ${BASH_SOURCE[0]} in
+  */*) ROOT_DIR="$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd)" ;;
+  *) ROOT_DIR=$PWD ;;
+esac
+RUN_SCRATCH=''
+
+usage() {
+  printf 'Usage: %s <domain>\n' "${0##*/}"
+}
+
+run_dependencies() {
+  local command_name options
+  for command_name in dig curl jq idn2; do
+    if ! command -v "$command_name" >/dev/null 2>&1; then
+      printf 'Required command missing: %s\n' "$command_name" >&2
+      return 2
+    fi
+  done
+  options=$(LC_ALL=C dig -h 2>&1) || :
+  options=${options//\[no\]/}
+  if [[ $options != *+https* || $options != *+tls-ca* || $options != *+tls-hostname* ]]; then
+    printf 'BIND dig with DoH and certificate verification is required.\n' >&2
+    return 2
+  fi
+}
+
+run_cleanup() {
+  local pid
+  for pid in $(jobs -pr); do kill "$pid" 2>/dev/null || :; done
+  if [[ -n $RUN_SCRATCH ]]; then rm -rf -- "$RUN_SCRATCH"; fi
+}
+
+# shellcheck source=utils/source
+source "$ROOT_DIR/utils/source"
+source_modules "$ROOT_DIR" domain audit dns cname ns mx dnssec rdap
+
+run_audit() {
+  local label workspace name floor
+  label=$1 workspace=$2/$1 name=$3 floor=$4
+  mkdir -- "$workspace"
+  if [[ $label != RDAP ]]; then dns_begin "$workspace"; fi
+  case $label in
+    CNAME) cname_check "$workspace" "$name" ;;
+    NS) ns_check "$workspace" "$name" "$floor" ;;
+    MX) mx_check "$workspace" "$name" ;;
+    DNSSEC) dnssec_check "$workspace" "$name" "$floor" ;;
+    RDAP) rdap_check "$workspace" "$floor" "$5" "$6" ;;
+  esac
+}
+
+main() {
+  local name floor cache='' now label output index=0
+  local -a labels pids
+  if [[ $# -eq 1 && $1 == --help ]]; then usage; return 0; fi
+  if [[ $# -ne 1 ]]; then usage >&2; return 2; fi
+  run_dependencies || return 2
+  if ! name=$(domain_normalize "$1"); then
+    printf 'Invalid domain name.\n' >&2
+    usage >&2
+    return 2
+  fi
+  floor=$(domain_registrable "$name" "$ROOT_DIR/data/public-suffix-icann.dat") || floor=''
+  if [[ -n ${XDG_CACHE_HOME:-} ]]; then cache=$XDG_CACHE_HOME/penlight
+  elif [[ -n ${HOME:-} ]]; then cache=$HOME/.cache/penlight
+  fi
+  now=$(date -u +%s)
+  umask 077
+  RUN_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/penlight.XXXXXXXX")
+  trap run_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  labels=(CNAME NS MX DNSSEC RDAP)
+  for label in "${labels[@]}"; do
+    (run_audit "$label" "$RUN_SCRATCH" "$name" "$floor" "$cache" "$now") > "$RUN_SCRATCH/$label.result" &
+    pids+=("$!")
+  done
+  for label in "${labels[@]}"; do
+    if wait "${pids[index]}" && output=$(cat "$RUN_SCRATCH/$label.result") &&
+      [[ $output =~ ^(PASS|WARN|FAIL|UNKNOWN|N/A)$'\t'.+$ && $output != *$'\n'* ]]; then
+      printf '%s\n' "$output"
+    else
+      printf '%s audit did not produce a valid result.\n' "$label" >&2
+      audit_emit UNKNOWN "$name" 'audit result unavailable'
+    fi
+    index=$((index + 1))
+  done > "$RUN_SCRATCH/summary"
+  audit_summary "$name" < "$RUN_SCRATCH/summary"
+}
+
+main "$@"
