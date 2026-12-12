@@ -40,6 +40,22 @@ audit_collect() {
   done
 }
 
+audit_print_status() {
+  local status=$1 width=$2 color=''
+  if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+    case $status in
+      PASS) color=32 ;;
+      WARN) color=33 ;;
+      FAIL) color=31 ;;
+    esac
+  fi
+  if [[ -n $color ]]; then
+    printf '\033[%sm%-*s\033[0m' "$color" "$width" "$status"
+  else
+    printf '%-*s' "$width" "$status"
+  fi
+}
+
 audit_summary() {
   local domain label status detail passed=0 warnings=0 failed=0 unknown=0 skipped=0
   domain=$1
@@ -56,7 +72,9 @@ audit_summary() {
       N/A) skipped=$((skipped + 1)) ;;
       *) status=UNKNOWN; unknown=$((unknown + 1)) ;;
     esac
-    printf '%-7s %-8s %s\n' "$label" "$status" "$detail"
+    printf '%-7s ' "$label"
+    audit_print_status "$status" 8
+    printf ' %s\n' "$detail"
   done
   printf 'Summary: %s passed, %s warning, %s failed, %s unknown, %s not applicable\n' \
     "$passed" "$warnings" "$failed" "$unknown" "$skipped"
@@ -65,7 +83,13 @@ audit_summary() {
 }
 
 audit_table_row() {
-  printf '%-*s  %-7s  %-7s  %s\n' "$1" "$2" "$3" "$4" "$5"
+  printf '%-*s  ' "$1" "$2"
+  audit_print_status "$3" 7
+  printf '  '
+  audit_print_status "$4" 7
+  printf '  '
+  audit_print_status "$5" 0
+  printf '\n'
 }
 
 audit_batch() {
