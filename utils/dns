@@ -150,3 +150,14 @@ dns_address() {
       else result("unknown"; $families; [($ipv4, $ipv6) | select(usable | not) | reason] | unique | join(", "))
       end'
 }
+
+dns_target_name() {
+  printf '%s\n' "${1%.}" | LC_ALL=C awk -F. '
+    NR != 1 || length($0) > 253 { invalid = 1 }
+    {
+      for (i = 1; i <= NF; i++)
+        if (length($i) > 63 || $i !~ /^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?$/) invalid = 1
+      name = tolower($0)
+    }
+    END { if (invalid || name == "") exit 1; print name }'
+}
