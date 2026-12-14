@@ -1,4 +1,4 @@
 ## PENLIGHT
-- Vigilance for astronomical networks
-- Domain record validation ( DNS )
+- Domain resource record validation ( DNS )
+- Certificate compliance
 <br></br>
