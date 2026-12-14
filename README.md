@@ -1,3 +1,3 @@
 ## PENLIGHT
-- Network vigilance for astronomical research
+- Vigilance for astronomical networks
 <br></br>
