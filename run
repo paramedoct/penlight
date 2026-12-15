@@ -95,7 +95,7 @@ run_batch() {
     now=$(date -u +%s) || return 2
     run_prepare "$now" || return 2
   fi
-  audit_batch "$RUN_SCRATCH" "$RUN_RULES" "$now" "$domains"
+  audit_batch "$RUN_SCRATCH" "$RUN_RULES" "$now" "$domains" "$RUN_CACHE"
 }
 
 main() {
