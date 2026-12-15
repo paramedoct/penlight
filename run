@@ -6,6 +6,7 @@ case ${BASH_SOURCE[0]} in
 esac
 RUN_SCRATCH=''
 RUN_RULES=''
+RUN_CACHE=''
 
 usage() {
   printf 'Usage: %s [<domain>]\n' "${0##*/}"
@@ -55,6 +56,9 @@ source_modules \
 
 run_prepare() {
   local config_root
+  if [[ -n ${XDG_CACHE_HOME:-} ]]; then RUN_CACHE=$XDG_CACHE_HOME/penlight
+  elif [[ -n ${HOME:-} ]]; then RUN_CACHE=$HOME/.cache/penlight
+  fi
   config_root=$(domains_config_root) || config_root=''
   umask 077
   RUN_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/penlight.XXXXXXXX") || return
@@ -67,22 +71,19 @@ run_prepare() {
 }
 
 run_single() {
-  local name floor='' cache='' now
+  local name floor='' now
   run_dependencies || return 2
   if ! name=$(domain_normalize "$1"); then
     printf 'Invalid domain name.\n' >&2
     usage >&2
     return 2
   fi
-  if [[ -n ${XDG_CACHE_HOME:-} ]]; then cache=$XDG_CACHE_HOME/penlight
-  elif [[ -n ${HOME:-} ]]; then cache=$HOME/.cache/penlight
-  fi
   now=$(date -u +%s) || return
   run_prepare "$now" || return
   if [[ -n $RUN_RULES ]]; then
     floor=$(domain_registrable "$name" "$RUN_RULES") || floor=''
   fi
-  audit_collect "$RUN_SCRATCH" "$name" "$floor" "$cache" "$now" CNAME NS MX DNSSEC RDAP > "$RUN_SCRATCH/summary"
+  audit_collect "$RUN_SCRATCH" "$name" "$floor" "$RUN_CACHE" "$now" CNAME NS MX DNSSEC RDAP > "$RUN_SCRATCH/summary"
   audit_summary "$name" < "$RUN_SCRATCH/summary"
 }
 
