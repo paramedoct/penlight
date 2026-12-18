@@ -54,22 +54,32 @@ cname_resolve() {
 }
 
 cname_check() {
-  local result state terminal scope reason address
+  local result state terminal reason address status hops unit=hops
+  local -a targets
   result=$(cname_resolve "$1" "$2")
-  IFS=$'\t' read -r state terminal scope reason < <(jq -r \
-    '[.state, .terminal, (.chain | join(" -> ")), .reason] | @tsv' <<< "$result")
+  IFS=$'\t' read -r state terminal reason < <(jq -r '[.state, .terminal, .reason] | @tsv' <<< "$result")
+  mapfile -t targets < <(jq -r '.chain[1:][]' <<< "$result")
+  hops=${#targets[@]}
   case $state in
-    direct) audit_emit N/A "$scope" 'no CNAME record' ;;
-    nxdomain|invalid) audit_emit FAIL "$scope" "$reason" ;;
-    unknown) audit_emit UNKNOWN "$scope" "$reason" ;;
+    direct) audit_emit N/A "$2" 'no CNAME record'; return ;;
+    nxdomain|invalid) status=FAIL ;;
+    unknown) status=UNKNOWN ;;
     alias)
       address=$(dns_address "$1" "$terminal")
-      IFS=$'\t' read -r state reason < <(jq -r '[.state, .reason] | @tsv' <<< "$address")
+      IFS=$'\t' read -r state reason < <(jq -r \
+        '[.state, (if .addresses then .addresses | join(", ") else .reason end)] | @tsv' <<< "$address")
       case $state in
-        present) audit_emit PASS "$scope" "$reason" ;;
-        absent) audit_emit WARN "$scope" "$reason" ;;
-        nxdomain) audit_emit FAIL "$scope" "$reason" ;;
-        *) audit_emit UNKNOWN "$scope" "$reason" ;;
+        present) status=PASS ;;
+        absent) status=WARN ;;
+        nxdomain) status=FAIL ;;
+        *) status=UNKNOWN ;;
       esac ;;
   esac
+  if (( hops == 0 )); then
+    audit_emit "$status" "$2" "$reason"
+    return
+  fi
+  if (( hops == 1 )); then unit=hop; fi
+  targets[hops-1]+=" ($reason)"
+  audit_emit "$status" "$2" "$hops $unit" "${targets[@]}"
 }
