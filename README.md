@@ -1,5 +1,5 @@
 ## PENLIGHT
-- Domain ownership ( RDAP )
-- Core records
+- Core records ( CNAME / NS / MX )
 - Certificate compliances
+- Domain ownership
 <br></br>
