@@ -183,13 +183,14 @@ dns_target_name() {
 }
 
 dns_check_targets() {
-  local workspace scope records record target normalized address state reason label detail=''
+  local workspace scope records record target normalized address state reason label status summary
+  local -a details=()
   local good=0 bad=0 unknown=0
   workspace=$1 scope=$2 records=$3
   while IFS= read -r record; do
     target=${record##* }
-    label=$record
-    if [[ $record == *' '* ]]; then label="priority ${record%% *} $target"; fi
+    label=${record%.}
+    if [[ $record == *' '* ]]; then label="${record%% *} ${target%.}"; fi
     if normalized=$(dns_target_name "$target"); then
       address=$(dns_address "$workspace" "$normalized")
       IFS=$'\t' read -r state reason < <(jq -r '[.state, .reason] | @tsv' <<< "$address")
@@ -198,24 +199,26 @@ dns_check_targets() {
       reason='invalid DNS target'
     fi
     case $state in
-      present) good=$((good + 1)) ;;
+      present) good=$((good + 1)); reason=${reason% address found} ;;
       alias|absent|nxdomain) bad=$((bad + 1)) ;;
       *) unknown=$((unknown + 1)) ;;
     esac
-    detail="${detail:+$detail, }$label ($reason)"
+    details+=("$label ($reason)")
     case "$reason" in
-      *'limit reached'*) detail="$detail; remaining targets unchecked"; break ;;
+      *'limit reached'*) details+=("remaining targets unchecked"); break ;;
     esac
   done <<< "$records"
   if (( bad > 0 )); then
     if (( good == 0 && unknown == 0 )); then
-      audit_emit FAIL "$scope" "$detail"
+      status=FAIL
     else
-      audit_emit WARN "$scope" "$detail"
+      status=WARN
     fi
   elif (( unknown > 0 )); then
-    audit_emit UNKNOWN "$scope" "$detail"
+    status=UNKNOWN
   else
-    audit_emit PASS "$scope" "$detail"
+    status=PASS
   fi
+  summary="$good/$((good + bad + unknown)) resolved"
+  audit_emit "$status" "$scope" "$summary" "${details[@]}"
 }

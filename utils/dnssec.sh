@@ -26,7 +26,7 @@ dnssec_check() {
       and (any(.answer[]; .owner == $owner and .type == "DS") | not)
       and any(.authority[]; .type == "NSEC" or .type == "NSEC3")
     ' <<< "$response" >/dev/null; then
-    audit_emit WARN "$scope" 'authenticated denial of a parent DS record'
+    audit_emit WARN "$scope" 'parent DS absence verified'
   else
     audit_emit UNKNOWN "$scope" 'resolver did not authenticate the SOA or prove DS absence'
   fi

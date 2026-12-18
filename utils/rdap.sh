@@ -105,7 +105,8 @@ rdap_expiration() {
 }
 
 rdap_check() {
-  local workspace domain cache now deadline base code object normalized expiry expires_at difference days status
+  local workspace domain cache now deadline base code object normalized expiry expires_at difference days unit
+  local -a statuses=()
   local epoch_pattern='^-?[0-9]+([.][0-9]+)?$'
   workspace=$1 domain=$2 cache=$3 now=$4
   deadline=$((SECONDS + 12))
@@ -147,23 +148,25 @@ rdap_check() {
     audit_emit UNKNOWN "$domain" 'invalid RDAP status or event data'
     return
   fi
-  status=$(jq -r '[.status // [] | arrays | .[] | strings] | join(", ")' "$object")
-  status=${status:+status: $status; }
+  mapfile -t statuses < <(jq -r '.status[]? | @text | gsub("[[:cntrl:]]"; "")' "$object")
   if ! expiry=$(rdap_expiration "$object") || [[ $expiry == invalid ]]; then
-    audit_emit UNKNOWN "$domain" "${status}invalid RDAP expiration event"
+    audit_emit UNKNOWN "$domain" 'invalid RDAP expiration event' "${statuses[@]}"
   elif [[ $expiry == undisclosed ]]; then
-    audit_emit PASS "$domain" "${status}registration found; expiration undisclosed"
+    audit_emit PASS "$domain" 'registration found; expiration undisclosed' "${statuses[@]}"
   elif [[ $expiry =~ $epoch_pattern ]]; then
     IFS=$'\t' read -r expires_at difference days < <(jq -nr --argjson expiry "$expiry" --argjson now "$now" '
       ($expiry | floor | todateiso8601) as $time
       | [$time, (if $expiry <= $now then "expired" elif $expiry - $now <= 2592000 then "soon" else "later" end),
          (($expiry - $now) / 86400 | ceil)] | @tsv')
     case $difference in
-      expired) audit_emit WARN "$domain" "${status}reported expiration elapsed ($expires_at)" ;;
-      soon) audit_emit WARN "$domain" "${status}registry expiration in $days day(s) ($expires_at)" ;;
-      later) audit_emit PASS "$domain" "${status}registry expiration $expires_at" ;;
+      expired) audit_emit WARN "$domain" "expiration date passed" "$expires_at" "${statuses[@]}" ;;
+      soon)
+        unit=days
+        if [[ $days == 1 ]]; then unit=day; fi
+        audit_emit WARN "$domain" "expires in $days $unit" "$expires_at" "${statuses[@]}" ;;
+      later) audit_emit PASS "$domain" "expires $expires_at" "${statuses[@]}" ;;
     esac
   else
-    audit_emit UNKNOWN "$domain" "${status}invalid RDAP expiration event"
+    audit_emit UNKNOWN "$domain" 'invalid RDAP expiration event' "${statuses[@]}"
   fi
 }

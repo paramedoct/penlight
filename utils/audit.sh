@@ -1,7 +1,11 @@
 audit_emit() {
-  local detail
-  detail=$(printf '%s; %s' "$2" "$3" | LC_ALL=C tr -d '\000-\037\177')
-  printf '%s\t%s\n' "$1" "$detail"
+  local status=$1 field LC_ALL=C
+  shift
+  printf '%s' "$status"
+  for field in "$@"; do
+    printf '\t%s' "${field//[[:cntrl:]]/}"
+  done
+  printf '\n'
 }
 
 audit_execute() {
@@ -41,7 +45,7 @@ audit_collect() {
 }
 
 audit_print_status() {
-  local status=$1 width=$2 color=''
+  local status=$1 width=$2 color='' display=${3-$1}
   if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
     case $status in
       PASS) color=32 ;;
@@ -50,36 +54,43 @@ audit_print_status() {
     esac
   fi
   if [[ -n $color ]]; then
-    printf '\033[%sm%-*s\033[0m' "$color" "$width" "$status"
+    printf '\033[%sm%-*s\033[0m' "$color" "$width" "$display"
   else
-    printf '%-*s' "$width" "$status"
+    printf '%-*s' "$width" "$display"
   fi
 }
 
 audit_summary() {
-  local domain label status detail passed=0 warnings=0 failed=0 unknown=0 skipped=0
-  domain=$1
-  printf 'Domain: %s\n' "$domain"
+  local domain=$1 label status scope reason extra_line i result=0 separate=0
+  local -a details
   for label in CNAME NS MX DNSSEC RDAP; do
-    if ! IFS=$'\t' read -r status detail; then
-      status=UNKNOWN
-      detail="$domain; result unavailable"
+    if ! IFS=$'\t' read -r status scope reason extra_line || [[ -z $reason ]]; then
+      status=UNKNOWN scope=$domain reason='result unavailable' extra_line=''
     fi
     case $status in
-      PASS) passed=$((passed + 1)) ;;
-      WARN) warnings=$((warnings + 1)) ;;
-      FAIL) failed=$((failed + 1)) ;;
-      N/A) skipped=$((skipped + 1)) ;;
-      *) status=UNKNOWN; unknown=$((unknown + 1)) ;;
+      FAIL|WARN) result=1 ;;
+      PASS|N/A) ;;
+      *) status=UNKNOWN
+         if (( result == 0 )); then result=3; fi ;;
     esac
-    printf '%-7s ' "$label"
-    audit_print_status "$status" 8
-    printf ' %s\n' "$detail"
+
+    if (( separate )); then printf '\n'; fi
+    audit_print_status "$status" 0 "$label"
+    printf ' %s\n' "$reason"
+    if [[ $scope != "$domain" && $scope != "$label" ]]; then
+      extra_line="Target: $scope${extra_line:+$'\t'$extra_line}"
+    fi
+    IFS=$'\t' read -r -a details <<< "$extra_line"
+    separate=${#details[@]}
+    for i in "${!details[@]}"; do
+      if (( i + 1 == ${#details[@]} )); then
+        printf '└─ %s\n' "${details[i]}"
+      else
+        printf '├─ %s\n' "${details[i]}"
+      fi
+    done
   done
-  printf 'Summary: %s passed, %s warning, %s failed, %s unknown, %s not applicable\n' \
-    "$passed" "$warnings" "$failed" "$unknown" "$skipped"
-  if (( warnings || failed )); then return 1; fi
-  if (( unknown )); then return 3; fi
+  return "$result"
 }
 
 audit_table_row() {
