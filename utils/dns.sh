@@ -154,16 +154,21 @@ dns_address() {
   ipv6=$(dns_query "$workspace" "$name" AAAA)
   jq -cn --arg owner "$name." --argjson ipv4 "$ipv4" --argjson ipv6 "$ipv6" '
     def usable: .error == null and (.rcode == "NOERROR" or .rcode == "NXDOMAIN");
-    def found($type):
-      .error == null and .rcode == "NOERROR" and any(.answer[]; .owner == $owner and .type == $type);
+    def addresses($type):
+      [select(.error == null and .rcode == "NOERROR") | .answer[]
+       | select(.owner == $owner and .type == $type) | .data] | unique;
     def alias:
       usable and any(.answer[]; .owner == $owner and .type == "CNAME");
     def result($state; $families; $reason): {$state, $families, $reason};
     def reason: .error // (if .rcode == null then "DNS response unavailable" else "DNS " + .rcode end);
-    [if $ipv4 | found("A") then "IPv4" else empty end,
-     if $ipv6 | found("AAAA") then "IPv6" else empty end] as $families
+    ($ipv4 | addresses("A")) as $a
+    | ($ipv6 | addresses("AAAA")) as $aaaa
+    | [if ($a | length) > 0 then "IPv4" else empty end,
+       if ($aaaa | length) > 0 then "IPv6" else empty end] as $families
     | if ($ipv4 | alias) or ($ipv6 | alias) then result("alias"; $families; "target is a CNAME")
-      elif ($families | length) > 0 then result("present"; $families; ($families | join(" and ")) + " address found")
+      elif ($families | length) > 0 then
+        result("present"; $families; ($families | join(" and ")) + " address found")
+        + {addresses: ($a + $aaaa)}
       elif ($ipv4 | usable) and ($ipv6 | usable) then
         if $ipv4.rcode == "NXDOMAIN" or $ipv6.rcode == "NXDOMAIN" then result("nxdomain"; $families; "DNS NXDOMAIN")
         else result("absent"; $families; "no A or AAAA records") end
@@ -193,13 +198,13 @@ dns_check_targets() {
     if [[ $record == *' '* ]]; then label="${record%% *} ${target%.}"; fi
     if normalized=$(dns_target_name "$target"); then
       address=$(dns_address "$workspace" "$normalized")
-      IFS=$'\t' read -r state reason < <(jq -r '[.state, .reason] | @tsv' <<< "$address")
+      IFS=$'\t' read -r state reason < <(jq -r '[.state, (if .addresses then .addresses | join(", ") else .reason end)] | @tsv' <<< "$address")
     else
       state=absent
       reason='invalid DNS target'
     fi
     case $state in
-      present) good=$((good + 1)); reason=${reason% address found} ;;
+      present) good=$((good + 1)) ;;
       alias|absent|nxdomain) bad=$((bad + 1)) ;;
       *) unknown=$((unknown + 1)) ;;
     esac
