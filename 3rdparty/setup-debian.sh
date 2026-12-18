@@ -5,4 +5,5 @@ sudo apt install \
   ca-certificates \
   curl \
   idn2 \
-  jq
+  jq \
+  vim
