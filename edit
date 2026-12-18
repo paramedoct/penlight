@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
+usage() {
+  printf 'Usage: %s\n' "${0##*/}"
+}
+
+# shellcheck source=utils/source.sh
+source "$ROOT_DIR/utils/source.sh"
+source_modules utils/domain.sh utils/domains.sh
+
+edit_domains() (
+  local root work line name number start=1
+  if ! root=$(domains_config_root); then
+    printf 'Penlight configuration directory is unavailable.\n' >&2
+    return 2
+  fi
+  umask 077
+  mkdir -p -- "$root"
+  work=$(mktemp -d "$root/.edit.XXXXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+  domains_read "$root" > "$work/original"
+  cp -- "$work/original" "$work/domains"
+
+  while true; do
+    cp -- "$work/domains" "$work/before"
+    vim -f "+call cursor($start, 1)" -- "$work/domains"
+    if cmp -s -- "$work/before" "$work/domains"; then return 0; fi
+
+    number=0
+    start=0
+    while IFS= read -r line || [[ -n $line ]]; do
+      ((number += 1))
+      [[ $line =~ ^[[:space:]]*$ ]] && continue
+      if ! name=$(domain_normalize "$line"); then
+        printf 'Invalid domain on line %d. Reopening Vim.\n' "$number" >&2
+        start=$number
+        break
+      fi
+      printf '%s\n' "$name"
+    done < "$work/domains" > "$work/normalized"
+    if ((start == 0)); then break; fi
+  done
+
+  LC_ALL=C sort -u -- "$work/normalized" > "$work/result"
+  exec 9< "$root"
+  flock -x 9
+  domains_read "$root" > "$work/current"
+  if ! cmp -s -- "$work/original" "$work/current"; then
+    trap - EXIT
+    printf 'Audit list changed during editing. Draft saved at %s\n' "$work/domains" >&2
+    return 2
+  fi
+  mv -T -- "$work/result" "$root/domains"
+)
+
+main() {
+  local dependency
+  if [[ $# -eq 1 && $1 == --help ]]; then usage; return 0; fi
+  if [[ $# -ne 0 ]]; then usage >&2; return 2; fi
+  for dependency in vim idn2; do
+    if ! command -v "$dependency" >/dev/null 2>&1; then
+      printf 'Required command missing: %s\n' "$dependency" >&2
+      return 2
+    fi
+  done
+  edit_domains
+}
+
+main "$@"
