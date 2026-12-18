@@ -1,4 +1,5 @@
 ## PENLIGHT
-- Domain resource record validation ( DNS )
+- Domain registration ownership ( RDAP )
+- Domain record
 - Certificate compliance
 <br></br>
