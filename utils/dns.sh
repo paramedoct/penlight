@@ -5,14 +5,14 @@ dns_begin() {
 
 dns_error() {
   jq -cn --arg error "$1" \
-    '{rcode: null, ad: false, ede: [], answer: [], authority: [], error: $error}'
+    '{rcode: null, ede: [], answer: [], error: $error}'
 }
 
 dns_fetch() {
   local workspace remaining worker guard status=0
   workspace=$1 remaining=$2
   LC_ALL=C dig -r @cloudflare-dns.com '+https=/dns-query' +tls-ca \
-    +tls-hostname=cloudflare-dns.com +dnssec +adflag +nocdflag +tries=1 \
+    +tls-hostname=cloudflare-dns.com +tries=1 \
     "+timeout=$remaining" "$3." "$4" >"$workspace/dns-stdout" 2>"$workspace/dns-stderr" &
   worker=$!
   (
@@ -67,12 +67,10 @@ dns_parse() {
       sub(/^;; flags: /, "", flags)
       sub(/;.*/, "", flags)
       flags = " " flags " "
-      reply = flags ~ / qr / && flags !~ / (tc|cd) /
-      if (flags ~ / ad /) print "ad"
+      reply = flags ~ / qr / && flags !~ / tc /
     }
     /^;; QUESTION SECTION:/ { section = "question"; next }
     /^;; ANSWER SECTION:/ { section = "answer"; next }
-    /^;; AUTHORITY SECTION:/ { section = "authority"; next }
     /^;; OPT PSEUDOSECTION:/ { section = "opt"; next }
     /^;; / { section = ""; next }
     section == "question" && /^;[^;]/ {
@@ -80,7 +78,7 @@ dns_parse() {
       if (tolower(substr($1, 2)) == name && $2 == "IN" && $3 == type) matched++
     }
     section == "opt" && /^; EDE: [0-9]+/ { print "ede\t" ($3 + 0) }
-    (section == "answer" || section == "authority") && NF >= 5 && $3 == "IN" {
+    section == "answer" && NF >= 5 && $3 == "IN" {
       data = $5
       for (i = 6; i <= NF; i++) data = data " " $i
       print section "\t" tolower($1) "\t" $4 "\t" data
@@ -90,9 +88,8 @@ dns_parse() {
       print "rcode\t" code
     }' | jq -Rn '
     reduce (inputs | split("\t")) as $fields
-      ({rcode: null, ad: false, ede: [], answer: [], authority: [], error: null};
-        if $fields[0] == "ad" then .ad = true
-        elif $fields[0] == "ede" then .ede += [$fields[1] | tonumber]
+      ({rcode: null, ede: [], answer: [], error: null};
+        if $fields[0] == "ede" then .ede += [$fields[1] | tonumber]
         elif $fields[0] == "rcode" then .rcode = $fields[1]
         else .[$fields[0]] += [{owner: $fields[1], type: $fields[2], data: $fields[3]}]
         end)
@@ -103,17 +100,13 @@ dns_usable() {
   jq -e '.error == null and (.rcode == "NOERROR" or .rcode == "NXDOMAIN")' >/dev/null
 }
 
-dns_bogus() {
-  jq -e '.error == null and .rcode == "SERVFAIL" and any(.ede[]; . == 1 or . == 2 or (. >= 6 and . <= 12))' >/dev/null
-}
-
 dns_reason() {
   jq -r '.error // (if .rcode == null then "DNS response unavailable" else "DNS " + .rcode end)'
 }
 
 dns_zone_result() {
-  jq -cn --arg state "$1" --arg name "$2" --argjson response "$3" --arg reason "$4" \
-    '{$state, $name, $response, $reason}'
+  jq -cn --arg state "$1" --arg name "$2" --arg reason "$3" \
+    '{$state, $name, $reason}'
 }
 
 dns_zone() {
@@ -126,21 +119,17 @@ dns_zone() {
   while :; do
     response=$(dns_query "$workspace" "$name" SOA)
     if ! dns_usable <<< "$response"; then
-      if dns_bogus <<< "$response"; then
-        dns_zone_result bogus "$name" "$response" 'DNSSEC validation failed'
-      else
-        dns_zone_result unknown "$name" "$response" "$(dns_reason <<< "$response")"
-      fi
+      dns_zone_result unknown "$name" "$(dns_reason <<< "$response")"
       return
     fi
     if jq -e --arg owner "$name." \
       '.rcode == "NOERROR" and any(.answer[]; .owner == $owner and .type == "SOA")' \
       <<< "$response" >/dev/null; then
-      dns_zone_result found "$name" "$response" 'zone SOA found'
+      dns_zone_result found "$name" 'zone SOA found'
       return
     fi
     if [[ $name == "$floor" || $name != *.*.* ]]; then
-      dns_zone_result absent "$name" "$response" 'no public zone found within the registration scope'
+      dns_zone_result absent "$name" 'no public zone found within the registration scope'
       return
     fi
     name=${name#*.}

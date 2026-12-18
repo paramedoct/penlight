@@ -16,7 +16,6 @@ audit_execute() {
     CNAME) cname_check "$workspace" "$name" ;;
     NS) ns_check "$workspace" "$name" "$floor" ;;
     MX) mx_check "$workspace" "$name" ;;
-    DNSSEC) dnssec_check "$workspace" "$name" "$floor" ;;
     RDAP) rdap_check "$workspace" "$floor" "$5" "$6" ;;
   esac
 }
@@ -63,7 +62,7 @@ audit_print_status() {
 audit_summary() {
   local domain=$1 label status scope reason extra_line i result=0 separate=0
   local -a details
-  for label in CNAME NS MX DNSSEC RDAP; do
+  for label in CNAME NS MX RDAP; do
     if ! IFS=$'\t' read -r status scope reason extra_line || [[ -z $reason ]]; then
       status=UNKNOWN scope=$domain reason='result unavailable' extra_line=''
     fi
@@ -101,19 +100,17 @@ audit_table_row() {
   printf '  '
   audit_print_status "$5" 7
   printf '  '
-  audit_print_status "$6" 7
-  printf '  '
-  audit_print_status "$7" 0
+  audit_print_status "$6" 0
   printf '\n'
 }
 
 audit_batch() {
   local scratch=$1 rules=$2 now=$3 domains=$4 cache=$5 name workspace floor width=6
-  local rdap cname ns mx dnssec status failed=0 unknown=0
+  local rdap cname ns mx status failed=0 unknown=0
   while IFS= read -r name; do
     if (( ${#name} > width )); then width=${#name}; fi
   done <<< "$domains"
-  audit_table_row "$width" Domain RDAP CNAME NS MX DNSSEC
+  audit_table_row "$width" Domain RDAP CNAME NS MX
   while IFS= read -r name; do
     if [[ -z $name ]]; then continue; fi
     floor=''
@@ -121,16 +118,15 @@ audit_batch() {
       floor=$(domain_registrable "$name" "$rules") || floor=''
     fi
     workspace=$(mktemp -d "$scratch/domain.XXXXXXXX") || return 2
-    audit_collect "$workspace" "$name" "$floor" "$cache" "$now" RDAP CNAME NS MX DNSSEC > "$workspace/summary"
+    audit_collect "$workspace" "$name" "$floor" "$cache" "$now" RDAP CNAME NS MX > "$workspace/summary"
     {
       IFS=$'\t' read -r rdap _
       IFS=$'\t' read -r cname _
       IFS=$'\t' read -r ns _
       IFS=$'\t' read -r mx _
-      IFS=$'\t' read -r dnssec _
     } < "$workspace/summary"
-    audit_table_row "$width" "$name" "$rdap" "$cname" "$ns" "$mx" "$dnssec"
-    for status in "$rdap" "$cname" "$ns" "$mx" "$dnssec"; do
+    audit_table_row "$width" "$name" "$rdap" "$cname" "$ns" "$mx"
+    for status in "$rdap" "$cname" "$ns" "$mx"; do
       case $status in
         WARN|FAIL) failed=1 ;;
         UNKNOWN) unknown=1 ;;

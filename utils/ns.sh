@@ -5,7 +5,7 @@ ns_check() {
   IFS=$'\t' read -r state scope reason < <(jq -r '[.state, .name, .reason] | @tsv' <<< "$zone")
   case $state in
     absent) audit_emit N/A "$scope" "$reason"; return ;;
-    unknown|bogus) audit_emit UNKNOWN "$scope" "$reason"; return ;;
+    unknown) audit_emit UNKNOWN "$scope" "$reason"; return ;;
   esac
   response=$(dns_query "$workspace" "$scope" NS)
   if ! dns_usable <<< "$response"; then
